@@ -413,7 +413,7 @@
     .mute-btn svg{ width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round; }
     .vol-scrub{
       position:absolute;inset:0;width:100%;height:100%;
-      opacity:0;cursor:pointer;z-index:2; -webkit-appearance:none;
+      opacity:0;cursor:pointer;z-index:2; -webkit-appearance:none; appearance:none;
     }
 
     /* ── CARD BODY (scrollable settings) ── */
@@ -1713,6 +1713,57 @@
               </div>
             </details>
 
+            <!-- ═══════════════════════════════════════════════════════════
+                 CRT CONNECT — optional multi-device sync (opt-in only)
+            ═══════════════════════════════════════════════════════════ -->
+            <details class="group collapsible" id="sectionConnect" data-section="connect">
+              <summary class="groupSummary">Connect</summary>
+              <div class="groupContent" id="connectContent" style="width:100%;flex-direction:column;align-items:stretch;">
+
+                <!-- NOT LOGGED IN -->
+                <div id="connectLogin">
+                  <div style="font-size:11px;color:var(--muted);margin-bottom:12px;line-height:1.5;">
+                    Sign in to sync playback across your devices — same track, position, and volume everywhere. Completely optional.
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:8px;width:100%;">
+                    <input id="connectUser" type="text" placeholder="Username" autocomplete="off" style="width:100%;box-sizing:border-box;" />
+                    <input id="connectPass" type="password" placeholder="Password" autocomplete="off" style="width:100%;box-sizing:border-box;" />
+                    <div style="display:flex;gap:8px;">
+                      <button id="connectSignIn" type="button" style="flex:1;">Sign in</button>
+                      <button id="connectRegister" type="button" class="secondary" style="flex:1;">Register</button>
+                    </div>
+                    <div id="connectLoginError" style="font-size:11px;color:#ff6b6b;display:none;"></div>
+                  </div>
+                </div>
+
+                <!-- LOGGED IN -->
+                <div id="connectSession" style="display:none;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <span style="width:7px;height:7px;border-radius:50%;background:#4caf50;display:inline-block;"></span>
+                      <span id="connectUsername" style="font-size:12px;font-family:ui-monospace,monospace;color:var(--text);"></span>
+                    </div>
+                    <button id="connectLogout" type="button" class="secondary" style="font-size:11px;padding:3px 10px;">Sign out</button>
+                    <button id="gestureToggleBtn" type="button" class="secondary" style="font-size:11px;padding:3px 10px;" title="Toggle gesture control">👁 Gestures</button>
+                  </div>
+
+                  <!-- Device name -->
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
+                    <span style="font-size:11px;color:var(--muted);white-space:nowrap;">This device:</span>
+                    <input id="connectDeviceName" type="text" style="flex:1;font-size:11px;" />
+                    <button id="connectSaveName" type="button" class="secondary" style="font-size:11px;padding:3px 10px;">Save</button>
+                  </div>
+
+                  <!-- Devices list -->
+                  <div style="font-size:11px;font-family:ui-monospace,monospace;color:rgba(255,255,255,.5);margin-bottom:6px;letter-spacing:.04em;">DEVICES</div>
+                  <div id="connectDeviceList" style="display:flex;flex-direction:column;gap:6px;"></div>
+
+                  <div id="connectNoDevices" style="font-size:11px;color:var(--muted);display:none;margin-top:4px;">No other devices online. Open CRT on another device and sign in with the same account.</div>
+                </div>
+
+              </div>
+            </details>
+
           </div><!-- /#hudBody -->
         </div><!-- /.card-content -->
       </div><!-- /.morph -->
@@ -1931,6 +1982,21 @@
 
     muteBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      // CRT Connect: check ownership first
+      const deviceId = localStorage.getItem("crt_connect_device_id");
+      const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+      const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+      const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+      if (isConnected && !isOwner) {
+        // Send mute command to owner
+        if (window.__crtConnect && window.__crtConnect.sendCommand) {
+          window.__crtConnect.sendCommand("MUTE");
+        }
+        return;
+      }
+
+      // Normal mute when owner or not connected
       wingMuted = !wingMuted;
       if (wingMuted) { volScrub.value = 0; setWingVol(0); }
       else           { volScrub.value = wingLastVol; setWingVol(wingLastVol); }
@@ -2088,6 +2154,31 @@
     // since both route through the same <audio> element. ----
     playPauseBtn.addEventListener("click", async () => {
       try {
+        // CRT Connect: check ownership first
+        const deviceId = localStorage.getItem("crt_connect_device_id");
+        const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+        const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+        const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+        // If connected and not owner, send command based on current UI state
+        if (isConnected && !isOwner) {
+          const playIcon = document.getElementById('playIcon');
+          const pauseIcon = document.getElementById('pauseIcon');
+          const isPaused = playIcon && playIcon.style.display !== "none";
+          // Toggle the icon locally immediately for better UX
+          if (isPaused) {
+            playIcon.style.display = "none";
+            pauseIcon.style.display = "";
+            window.__crtConnect.sendCommand("PLAY");
+          } else {
+            playIcon.style.display = "";
+            pauseIcon.style.display = "none";
+            window.__crtConnect.sendCommand("PAUSE");
+          }
+          return;
+        }
+
+        // Normal playback when owner or not connected
         if (!audioEl.src) { setStatus("choose a file or search first", false); return; }
         ensureAudio();
         if (audioCtx.state === "suspended") await audioCtx.resume();
@@ -2131,6 +2222,21 @@
     // ---- Volume: click icon mutes/unmutes, hover/expanded reveals a
     // slider, scrolling over the control adjusts by 10% per tick. ----
     volumeBtn.addEventListener("click", () => {
+      // CRT Connect: check ownership first
+      const deviceId = localStorage.getItem("crt_connect_device_id");
+      const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+      const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+      const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+      if (isConnected && !isOwner) {
+        // Send mute command to owner
+        if (window.__crtConnect && window.__crtConnect.sendCommand) {
+          window.__crtConnect.sendCommand("MUTE");
+        }
+        return;
+      }
+
+      // Normal mute when owner or not connected
       if (isMuted) {
         isMuted = false;
         volumeSlider.value = Math.round(volumeBeforeMute * 100);
@@ -2154,6 +2260,23 @@
     }
 
     volumeSlider.addEventListener("input", () => {
+      // CRT Connect: check ownership first
+      const deviceId = localStorage.getItem("crt_connect_device_id");
+      const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+      const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+      const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+      if (isConnected && !isOwner) {
+        // Send volume command to owner
+        if (window.__crtConnect && window.__crtConnect.sendCommand) {
+          const volume = (+volumeSlider.value) / 100;
+          window.__crtConnect.sendCommand("VOLUME", volume);
+        }
+        flashVolPercent(Math.round(+volumeSlider.value));
+        return;
+      }
+
+      // Normal volume change when owner or not connected
       if (isMuted && +volumeSlider.value > 0) isMuted = false;
       applyVolume();
       flashVolPercent(Math.round(+volumeSlider.value));
@@ -2188,7 +2311,7 @@
     // The proxy hits YouTube InnerTube / stream URLs and adds CORS headers.
     // ================================================================
 
-    const LOCAL_PROXY = "https://jake-enquiry-broader-fred.trycloudflare.com";
+    const LOCAL_PROXY = "https://proxy.crt-audio.cc.cd";
 
     // Rewrite a YouTube URL so it goes through proxy.js
     // proxy.js reads ?__host, forwards there, adds CORS headers
@@ -2490,9 +2613,63 @@
     // prevBtn/nextBtn = wing buttons; card mirrors delegate to them
     const prevBtn          = document.getElementById("prevBtn");
     const nextBtn          = document.getElementById("nextBtn");
-    if (prevBtnCard) prevBtnCard.addEventListener("click", () => prevBtn?.click());
-    if (nextBtnCard) nextBtnCard.addEventListener("click", () => nextBtn?.click());
-    if (playPauseBtnCard) playPauseBtnCard.addEventListener("click", () => playPauseBtn?.click());
+    
+    // Card buttons with Connect support
+    if (prevBtnCard) {
+      prevBtnCard.addEventListener("click", (e) => {
+        // CRT Connect: check ownership first
+        const deviceId = localStorage.getItem("crt_connect_device_id");
+        const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+        const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+        const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+        if (isConnected && !isOwner) {
+          if (window.__crtConnect && window.__crtConnect.sendCommand) {
+            window.__crtConnect.sendCommand("PREV");
+          }
+          return;
+        }
+        prevBtn?.click();
+      });
+    }
+    
+    if (nextBtnCard) {
+      nextBtnCard.addEventListener("click", (e) => {
+        // CRT Connect: check ownership first
+        const deviceId = localStorage.getItem("crt_connect_device_id");
+        const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+        const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+        const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+        if (isConnected && !isOwner) {
+          if (window.__crtConnect && window.__crtConnect.sendCommand) {
+            window.__crtConnect.sendCommand("NEXT");
+          }
+          return;
+        }
+        nextBtn?.click();
+      });
+    }
+    
+    if (playPauseBtnCard) {
+      playPauseBtnCard.addEventListener("click", () => {
+        // Toggle card icons locally for visual feedback
+        const playIconCard = document.getElementById('playIconCard');
+        const pauseIconCard = document.getElementById('pauseIconCard');
+        if (playIconCard && pauseIconCard) {
+          const isPaused = playIconCard.style.display !== "none";
+          if (isPaused) {
+            playIconCard.style.display = "none";
+            pauseIconCard.style.display = "";
+          } else {
+            playIconCard.style.display = "";
+            pauseIconCard.style.display = "none";
+          }
+        }
+        // Delegate to wing button which handles the actual logic
+        playPauseBtn?.click();
+      });
+    }
     const seekBar          = document.getElementById("seekBar");
     const seekTime         = document.getElementById("seekTime");
     const seekDuration     = document.getElementById("seekDuration");
@@ -2615,6 +2792,12 @@
         item.append(playBtn, title, artist, remove);
         queuePanel.appendChild(item);
       });
+
+      // Sync queue to other devices when we're the host
+      if (window.__crtConnect?.broadcastState) {
+        clearTimeout(window.__crtQueueBroadcastTimer);
+        window.__crtQueueBroadcastTimer = setTimeout(() => window.__crtConnect.broadcastState(), 300);
+      }
     }
 
     // Jump straight to a specific queue item — everything before it is
@@ -2623,6 +2806,24 @@
     async function playFromQueue(index){
       const track = queue[index];
       if (!track) return;
+
+      // If connected and not the audio owner, redirect to host via LOAD command
+      const crt = window.__crtConnect;
+      if (crt && crt.isLoggedIn?.() && crt.getAudioOwner && crt.getAudioOwner() && crt.getAudioOwner() !== crt.getDeviceId?.()) {
+        console.log('[CRT Connect] Client queue play: sending LOAD command to host for track:', track.id);
+        crt.sendCommand('LOAD', {
+          id:       track.id,
+          name:     track.name   || track.title  || '',
+          title:    track.title  || track.name   || '',
+          artist:   track.artist || '',
+          pic:      track.pic    || track.picUrl  || null,
+          picUrl:   track.picUrl || track.pic     || null,
+          album:    track.album  || '',
+          freshPick: false,
+        });
+        return;
+      }
+
       queue.splice(0, index + 1);
       renderQueuePanel();
       const resultEl = searchResults.querySelector(`.sResult[data-id="${track.id}"]`);
@@ -2792,9 +2993,12 @@
           picUrl: track.pic || null,
           id:     track.id,
         };
+        window.__currentStreamTrack = currentStreamTrack; // exposed for CRT Connect
         nowPlayingTitle.textContent  = track.name   || "—";
         nowPlayingArtist.textContent = track.artist  || "—";
         updatePillNowPlaying(track.name || "streaming", track.artist || "", track.pic || null);
+        // Broadcast new track to connected devices
+        setTimeout(() => window.__crtConnect?.broadcastState(), 500);
 
         if (audioCtx.state === "suspended") await audioCtx.resume();
         await audioEl.play();
@@ -2883,6 +3087,23 @@
 
     // Backwards-compatible name used by search-result click handlers.
     async function playStreamTrack(track, el, statusEl){
+      // If connected and not the audio owner, redirect the play request to the host
+      const crt = window.__crtConnect;
+      if (crt && crt.isLoggedIn?.() && crt.getAudioOwner && crt.getAudioOwner() && crt.getAudioOwner() !== crt.getDeviceId?.()) {
+        console.log('[CRT Connect] Client search: sending LOAD command to host for track:', track.id);
+        crt.sendCommand('LOAD', {
+          id:     track.id,
+          name:   track.name   || track.title  || '',
+          title:  track.title  || track.name   || '',
+          artist: track.artist || '',
+          pic:    track.pic    || track.picUrl  || null,
+          picUrl: track.picUrl || track.pic     || null,
+          album:  track.album  || '',
+        });
+        // Show brief visual feedback on the client row
+        if (el) { el.style.opacity = '0.5'; setTimeout(() => { el.style.opacity = ''; }, 1200); }
+        return;
+      }
       return playTrack(track, el, statusEl);
     }
 
@@ -2945,6 +3166,20 @@
     }
 
     prevBtn.addEventListener("click", async () => {
+      // CRT Connect: check ownership first
+      const deviceId = localStorage.getItem("crt_connect_device_id");
+      const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+      const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+      const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+      if (isConnected && !isOwner) {
+        if (window.__crtConnect && window.__crtConnect.sendCommand) {
+          window.__crtConnect.sendCommand("PREV");
+        }
+        return;
+      }
+
+      // Normal prev when owner or not connected
       if (!playHistory.length) return;
       const prevTrack = playHistory.pop();
       // Put the track we're leaving back at the front of the queue so
@@ -2971,6 +3206,20 @@
     });
 
     nextBtn.addEventListener("click", async () => {
+      // CRT Connect: check ownership first
+      const deviceId = localStorage.getItem("crt_connect_device_id");
+      const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+      const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+      const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+      if (isConnected && !isOwner) {
+        if (window.__crtConnect && window.__crtConnect.sendCommand) {
+          window.__crtConnect.sendCommand("NEXT");
+        }
+        return;
+      }
+
+      // Normal next when owner or not connected
       if (isLocalFileMode) return;
       await advanceQueue();
       updatePrevNextButtons();
@@ -3011,6 +3260,23 @@
       updatePillSeek(+pillSeekScrub.value);
     });
     pillSeekScrub.addEventListener("change", () => {
+      // CRT Connect: check ownership first
+      const deviceId = localStorage.getItem("crt_connect_device_id");
+      const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+      const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+      const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+      if (isConnected && !isOwner) {
+        // Send seek command to owner
+        if (window.__crtConnect && window.__crtConnect.sendCommand) {
+          const seekPercent = +pillSeekScrub.value / 100;
+          window.__crtConnect.sendCommand("SEEK_PERCENT", seekPercent);
+        }
+        pillSeekDragging = false;
+        return;
+      }
+
+      // Normal seek when owner or not connected
       if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
         audioEl.currentTime = (+pillSeekScrub.value / 100) * audioEl.duration;
       }
@@ -3031,6 +3297,29 @@
       }
     });
     seekBar.addEventListener("change", () => {
+      // CRT Connect: check ownership first
+      const deviceId = localStorage.getItem("crt_connect_device_id");
+      const lastAudioOwner = window.__crtConnect ? window.__crtConnect.getAudioOwner() : null;
+      const isOwner = !lastAudioOwner || lastAudioOwner === deviceId;
+      const isConnected = window.__crtConnect && window.__crtConnect.isLoggedIn() && lastAudioOwner !== null;
+
+      if (isConnected && !isOwner) {
+        // Send seek command to owner, calculate position from seek bar
+        if (window.__crtConnect && window.__crtConnect.sendCommand) {
+          // We need to calculate the seek position from the current state
+          // Since we don't have local audio, we'll send the percentage and let owner handle it
+          const seekPercent = seekBar.value / 100;
+          // Get current duration from Firebase state
+          if (window.__crtConnect && window.__crtConnect.sendCommand) {
+            // Send the percentage, owner will calculate actual position
+            window.__crtConnect.sendCommand("SEEK_PERCENT", seekPercent);
+          }
+        }
+        seekDragging = false;
+        return;
+      }
+
+      // Normal seek when owner or not connected
       if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
         audioEl.currentTime = (seekBar.value / 100) * audioEl.duration;
       }
@@ -5811,6 +6100,939 @@
       composer.render();
     }
     animate();
+
+    // Expose playTrack for CRT Connect audio transfer
+    window.__crtPlayTrack = (track, opts) => playTrack(track, null, null, opts || { freshPick: false });
+
+    // Expose queue accessors/setters for CRT Connect sync
+    window.__crtQueue        = () => queue;
+    window.__crtQueueIsRadio = () => queueIsRadio;
+    window.__crtSetQueue     = (newQueue, isRadio) => {
+      queue = Array.isArray(newQueue) ? newQueue : [];
+      queueIsRadio = !!isRadio;
+      renderQueuePanel();
+    };
+  </script>
+
+  <!-- CRT Connect: optional Firebase-based multi-device sync -->
+  <script type="module">
+    import { initializeApp }          from "https://www.gstatic.com/firebasejs/12.17.0/firebase-app.js";
+    import { getDatabase, ref, set, get, update, onValue, push, remove, serverTimestamp, off }
+                                       from "https://www.gstatic.com/firebasejs/12.17.0/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey:            "AIzaSyDntobg9DvQYqD6LZr44IhbqtRe-y6sOP4",
+      authDomain:        "crt-audio-connect.firebaseapp.com",
+      databaseURL:       "https://crt-audio-connect-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId:         "crt-audio-connect",
+      storageBucket:     "crt-audio-connect.firebasestorage.app",
+      messagingSenderId: "3638422548",
+      appId:             "1:3638422548:web:c06ce604edd9c386bc4b01"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db  = getDatabase(app);
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+    async function sha256(str) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,"0")).join("");
+    }
+
+    function detectDeviceName() {
+      const ua = navigator.userAgent;
+      if (/iPhone/i.test(ua))  return "iPhone";
+      if (/iPad/i.test(ua))    return "iPad";
+      if (/Android/i.test(ua)) return "Android";
+      if (/Mac/i.test(ua))     return "Mac";
+      if (/Windows/i.test(ua)) return "Windows PC";
+      return "Unknown Device";
+    }
+
+    // ── Persistent device ID ─────────────────────────────────────────────────
+    let deviceId = localStorage.getItem("crt_connect_device_id");
+    if (!deviceId) {
+      deviceId = crypto.randomUUID();
+      localStorage.setItem("crt_connect_device_id", deviceId);
+    }
+
+    // ── State ────────────────────────────────────────────────────────────────
+    let currentUser    = null;   // username string
+    let heartbeatTimer = null;
+    let stateListener  = null;
+    let cmdListener    = null;
+    let devicesListener= null;
+    let applyingRemote = false;  // guard: don't re-broadcast changes we received
+    let autoPaused = false;      // guard: pause was automatic, don't send command
+    let lastBroadcastedState = null;
+
+    // ── DOM refs ─────────────────────────────────────────────────────────────
+    const loginPanel     = document.getElementById("connectLogin");
+    const sessionPanel   = document.getElementById("connectSession");
+    const userInput      = document.getElementById("connectUser");
+    const passInput      = document.getElementById("connectPass");
+    const signInBtn      = document.getElementById("connectSignIn");
+    const registerBtn    = document.getElementById("connectRegister");
+    const loginError     = document.getElementById("connectLoginError");
+    const logoutBtn      = document.getElementById("connectLogout");
+
+    // Gesture toggle
+    const gestureToggleBtn = document.getElementById('gestureToggleBtn');
+    if (gestureToggleBtn) {
+      gestureToggleBtn.addEventListener('click', () => {
+        const g = window.__crtGesture;
+        if (!g) return;
+        g.toggle();
+        gestureToggleBtn.textContent = g.active ? '\u{1F441} Gestures ON' : '\u{1F441} Gestures';
+        gestureToggleBtn.style.color = g.active ? 'var(--accent, #4caf50)' : '';
+      });
+    }
+    const usernameLabel  = document.getElementById("connectUsername");
+    const deviceNameInput= document.getElementById("connectDeviceName");
+    const saveNameBtn    = document.getElementById("connectSaveName");
+    const deviceList     = document.getElementById("connectDeviceList");
+    const noDevicesMsg   = document.getElementById("connectNoDevices");
+
+    // ── Show/hide panels ─────────────────────────────────────────────────────
+    function showLogin()   { loginPanel.style.display=""; sessionPanel.style.display="none"; }
+    function showSession(username) {
+      loginPanel.style.display="none"; sessionPanel.style.display="";
+      usernameLabel.textContent = username;
+      const savedName = localStorage.getItem("crt_connect_device_name") || detectDeviceName();
+      deviceNameInput.value = savedName;
+    }
+    function setLoginError(msg) {
+      loginError.textContent = msg;
+      loginError.style.display = msg ? "" : "none";
+    }
+
+    // ── Auth ─────────────────────────────────────────────────────────────────
+    async function signIn(username, password) {
+      setLoginError("");
+      const userRef  = ref(db, `users/${username}`);
+      const snapshot = await get(userRef);
+      if (!snapshot.exists()) { setLoginError("User not found."); return; }
+      const data     = snapshot.val();
+      const hash     = await sha256(password);
+      if (data.password !== hash) { setLoginError("Wrong password."); return; }
+      await startSession(username);
+    }
+
+    async function register(username, password) {
+      setLoginError("");
+      if (!username || !password) { setLoginError("Enter a username and password."); return; }
+      if (username.includes(".") || username.includes("#") || username.includes("$") || username.includes("[") || username.includes("]")) {
+        setLoginError("Username can't contain . # $ [ ]"); return;
+      }
+      const userRef  = ref(db, `users/${username}`);
+      const snapshot = await get(userRef);
+      if (snapshot.exists()) { setLoginError("Username taken."); return; }
+      const hash = await sha256(password);
+      await set(ref(db, `users/${username}`), { password: hash });
+      await startSession(username);
+    }
+
+    async function startSession(username) {
+      currentUser = username;
+      localStorage.setItem("crt_connect_user", username);
+      showSession(username);
+      await registerDevice();
+      // Initialize lastAudioOwner from Firebase state to ensure correct device list display
+      try {
+        const stateSnap = await get(ref(db, `users/${username}/state`));
+        if (stateSnap.exists() && stateSnap.val().audioOwner) {
+          lastAudioOwner = stateSnap.val().audioOwner;
+        }
+      } catch (e) {
+        console.warn('[CRT Connect] Failed to fetch initial audio owner:', e);
+      }
+      startHeartbeat();
+      startListeners();
+    }
+
+    function signOut() {
+      if (currentUser && deviceId) {
+        update(ref(db, `users/${currentUser}/devices/${deviceId}`), { isOnline: false });
+      }
+      stopListeners();
+      clearInterval(heartbeatTimer);
+      currentUser = null;
+      lastAudioOwner = null;
+      if (window.__crtConnect) window.__crtConnect.setAudioOwner(null);
+      localStorage.removeItem("crt_connect_user");
+
+      // Reset all UI that applyRemoteState may have populated
+      const pillTitle  = document.getElementById('pillTitle');
+      const pillArtist = document.getElementById('pillArtist');
+      const pillThumb  = document.getElementById('pillThumb');
+      if (pillTitle)  pillTitle.textContent  = 'happy visualizing';
+      if (pillArtist) pillArtist.textContent = 'CRT // AUDIO SCULPTURES';
+      if (pillThumb)  { pillThumb.src = ''; pillThumb.style.display = 'none'; }
+
+      const nowPlayingTitle  = document.getElementById('nowPlayingTitle');
+      const nowPlayingArtist = document.getElementById('nowPlayingArtist');
+      const nowPlayingThumb  = document.getElementById('nowPlayingThumb');
+      if (nowPlayingTitle)  nowPlayingTitle.textContent  = '—';
+      if (nowPlayingArtist) nowPlayingArtist.textContent = '—';
+      if (nowPlayingThumb)  nowPlayingThumb.classList.remove('visible');
+
+      const seekBar      = document.getElementById('seekBar');
+      const seekTime     = document.getElementById('seekTime');
+      const seekDuration = document.getElementById('seekDuration');
+      const pillSeekFill = document.getElementById('pillSeekFill');
+      const pillSeekScrub = document.getElementById('pillSeekScrub');
+      if (seekBar)      seekBar.value = 0;
+      if (seekTime)     seekTime.textContent = '0:00';
+      if (seekDuration) seekDuration.textContent = '0:00';
+      if (pillSeekFill) pillSeekFill.style.width = '0%';
+      if (pillSeekScrub) pillSeekScrub.value = 0;
+
+      const playIcon     = document.getElementById('playIcon');
+      const pauseIcon    = document.getElementById('pauseIcon');
+      const playIconCard = document.getElementById('playIconCard');
+      const pauseIconCard = document.getElementById('pauseIconCard');
+      if (playIcon)     playIcon.style.display  = '';
+      if (pauseIcon)    pauseIcon.style.display  = 'none';
+      if (playIconCard) playIconCard.style.display  = '';
+      if (pauseIconCard) pauseIconCard.style.display = 'none';
+
+      // Pause audio and clear queue if we were a non-owner client
+      const audioEl = document.querySelector('audio');
+      if (audioEl && !audioEl.paused) audioEl.pause();
+
+      showLogin();
+    }
+
+    // ── Device registration & heartbeat ──────────────────────────────────────
+    async function registerDevice() {
+      const name = localStorage.getItem("crt_connect_device_name") || detectDeviceName();
+      await set(ref(db, `users/${currentUser}/devices/${deviceId}`), {
+        name,
+        lastSeen: Date.now(),
+        isOnline: true
+      });
+    }
+
+    function startHeartbeat() {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = setInterval(() => {
+        if (!currentUser) return;
+        update(ref(db, `users/${currentUser}/devices/${deviceId}`), {
+          lastSeen: Date.now(),
+          isOnline: true
+        });
+      }, 30_000);
+    }
+
+    window.addEventListener("beforeunload", () => {
+      if (currentUser) {
+        update(ref(db, `users/${currentUser}/devices/${deviceId}`), { isOnline: false });
+      }
+    });
+
+    // ── Broadcast playback state to Firebase ─────────────────────────────────
+    // Only the audio owner broadcasts state. Non-owners only send commands.
+    let lastBroadcastSig = null;
+
+    function broadcastState() {
+      if (!currentUser || applyingRemote) return;
+      const audioEl = document.querySelector("audio");
+      if (!audioEl) return;
+      // Only broadcast if we currently own audio
+      if (lastAudioOwner !== deviceId) {
+        console.log('[CRT Connect] Not broadcasting - not the owner. Owner:', lastAudioOwner, 'My device:', deviceId);
+        return;
+      }
+      const state = {
+        trackId:    window.__currentStreamTrack?.id    || null,
+        title:      window.__currentStreamTrack?.title || null,
+        artist:     window.__currentStreamTrack?.artist|| null,
+        picUrl:     window.__currentStreamTrack?.picUrl|| null,
+        position:   audioEl.currentTime,
+        duration:   Number.isFinite(audioEl.duration) ? audioEl.duration : null,
+        playing:    !audioEl.paused,
+        volume:     audioEl.volume,
+        audioOwner: deviceId,
+        updatedBy:  deviceId,
+        updatedAt:  Date.now(),
+        queue:      JSON.stringify(window.__crtQueue ? window.__crtQueue() : []),
+        queueIsRadio: !!(window.__crtQueueIsRadio && window.__crtQueueIsRadio())
+      };
+      const sig = `${state.trackId}|${Math.round(state.position)}|${state.playing}|${state.volume}`;
+      if (sig === lastBroadcastSig) return;
+      lastBroadcastSig = sig;
+      console.log('[CRT Connect] Broadcasting state:', { trackId: state.trackId, playing: state.playing, position: state.position, audioOwner: state.audioOwner });
+      set(ref(db, `users/${currentUser}/state`), state).catch(() => {});
+    }
+
+    // ── Apply remote state (received by non-owners + transfer target) ──────────
+    let lastAudioOwner = null;
+    let pendingTransferTrackId = null;
+
+    async function applyRemoteState(state) {
+      if (!state) return;
+      console.log('[CRT Connect] Received state update:', { audioOwner: state.audioOwner, updatedBy: state.updatedBy, myDevice: deviceId, currentOwner: lastAudioOwner });
+      // Ignore our own non-transfer writes (but allow auto-claim sentinel through)
+      if (state.updatedBy === deviceId && state.audioOwner === deviceId) return;
+      if (state.updatedBy === '__auto_claim__' && state.audioOwner === deviceId) return; // we wrote this, skip
+
+      const prevOwner  = lastAudioOwner;
+      lastAudioOwner   = state.audioOwner;
+      // Update the exposed owner for main app integration
+      if (window.__crtConnect && window.__crtConnect.setAudioOwner) {
+        window.__crtConnect.setAudioOwner(lastAudioOwner);
+      }
+
+      // Ghost owner check: if the assigned owner is a different device and it's offline,
+      // claim ownership so this device can play instead of deferring to a ghost.
+      if (lastAudioOwner && lastAudioOwner !== deviceId) {
+        try {
+          const ownerSnap = await get(ref(db, `users/${currentUser}/devices/${lastAudioOwner}`));
+          const ownerData = ownerSnap.exists() ? ownerSnap.val() : null;
+          const ownerOnline = ownerData?.isOnline && (Date.now() - ownerData.lastSeen < 90_000);
+          if (!ownerOnline) {
+            console.log('[CRT Connect] Ghost owner detected:', lastAudioOwner, '— claiming ownership');
+            lastAudioOwner = deviceId;
+            if (window.__crtConnect) window.__crtConnect.setAudioOwner(deviceId);
+            await set(ref(db, `users/${currentUser}/state`), {
+              ...state,
+              audioOwner: deviceId,
+              updatedBy:  deviceId,
+              updatedAt:  Date.now()
+            });
+            return; // applyRemoteState will re-fire with us as owner
+          }
+        } catch (e) {
+          console.warn('[CRT Connect] Ghost owner check failed:', e);
+        }
+      }
+
+      const weOwnAudio = state.audioOwner === deviceId;
+      const justGotOwnership = weOwnAudio && prevOwner !== deviceId;
+      console.log('[CRT Connect] Ownership check:', { weOwnAudio, justGotOwnership, prevOwner, newOwner: state.audioOwner });
+
+      if (!weOwnAudio) {
+        console.log('[CRT Connect] Not the owner, updating UI only');
+        // If we just lost ownership, pause audio locally
+        const audioEl = document.querySelector("audio");
+        if (prevOwner === deviceId && audioEl && !audioEl.paused) {
+          console.log('[CRT Connect] Lost ownership, pausing local audio');
+          autoPaused = true;
+          audioEl.pause();
+        }
+
+        // Sync queue from host
+        if (state.queue !== undefined && window.__crtSetQueue) {
+          try {
+            const remoteQueue = JSON.parse(state.queue);
+            window.__crtSetQueue(remoteQueue, !!state.queueIsRadio);
+          } catch (_) {}
+        }
+      }
+
+      // Always update UI (both owner and non-owner need this)
+      // Mirror: update both pill display AND main player UI
+      const pillTitle  = document.getElementById('pillTitle');
+      const pillArtist = document.getElementById('pillArtist');
+      const pillThumb  = document.getElementById('pillThumb');
+      if (pillTitle  && state.title  && state.title  !== pillTitle.textContent)  pillTitle.textContent  = state.title;
+      if (pillArtist && state.artist !== undefined && state.artist !== pillArtist.textContent) pillArtist.textContent = state.artist || '';
+      if (pillThumb  && state.picUrl) { pillThumb.src = state.picUrl; pillThumb.style.display = ''; }
+
+      // Also update main player UI elements
+      const nowPlayingTitle = document.getElementById('nowPlayingTitle');
+      const nowPlayingArtist = document.getElementById('nowPlayingArtist');
+      const nowPlayingThumb = document.getElementById('nowPlayingThumb');
+      if (nowPlayingTitle && state.title && state.title !== nowPlayingTitle.textContent) nowPlayingTitle.textContent = state.title;
+      if (nowPlayingArtist && state.artist !== undefined && state.artist !== nowPlayingArtist.textContent) nowPlayingArtist.textContent = state.artist || '';
+      if (nowPlayingThumb && state.picUrl) {
+        nowPlayingThumb.src = state.picUrl;
+        nowPlayingThumb.classList.add('visible');
+      }
+
+      // Update seek bar position
+      const seekBar = document.getElementById('seekBar');
+      const seekTime = document.getElementById('seekTime');
+      const seekDuration = document.getElementById('seekDuration');
+      if (seekBar && state.position !== undefined && Number.isFinite(state.duration) && state.duration > 0) {
+        const pct = (state.position / state.duration) * 100;
+        seekBar.value = pct;
+        const _fmt2 = (sec) => { if (!Number.isFinite(sec) || sec < 0) return "0:00"; const m = Math.floor(sec/60), s = Math.floor(sec%60); return `${m}:${s.toString().padStart(2,"0")}`; };
+        if (seekTime) seekTime.textContent = _fmt2(state.position);
+        if (seekDuration) seekDuration.textContent = _fmt2(state.duration);
+      }
+      // Always update time display even if duration is invalid
+      const _fmt = (sec) => { if (!Number.isFinite(sec) || sec < 0) return "0:00"; const m = Math.floor(sec/60), s = Math.floor(sec%60); return `${m}:${s.toString().padStart(2,"0")}`; };
+      if (state.position !== undefined && seekTime) {
+        seekTime.textContent = _fmt(state.position);
+      }
+      if (state.duration !== undefined && Number.isFinite(state.duration) && seekDuration) {
+        seekDuration.textContent = _fmt(state.duration);
+      }
+
+      // Update pill seek fill
+      const pillSeekFill = document.getElementById('pillSeekFill');
+      const pillSeekScrub = document.getElementById('pillSeekScrub');
+      if (pillSeekFill && state.position !== undefined && Number.isFinite(state.duration) && state.duration > 0) {
+        const pct = (state.position / state.duration) * 100;
+        pillSeekFill.style.width = pct + "%";
+        if (pillSeekScrub) pillSeekScrub.value = pct;
+      }
+
+      // Update volume slider
+      const volumeSlider = document.getElementById('volumeSlider');
+      if (volumeSlider && state.volume !== undefined) {
+        volumeSlider.value = Math.round(state.volume * 100);
+      }
+
+      // Update play/pause icon (both wing and card)
+      const playIcon = document.getElementById('playIcon');
+      const pauseIcon = document.getElementById('pauseIcon');
+      if (playIcon && pauseIcon) {
+        playIcon.style.display = state.playing ? "none" : "";
+        pauseIcon.style.display = state.playing ? "" : "none";
+      }
+      const playIconCard = document.getElementById('playIconCard');
+      const pauseIconCard = document.getElementById('pauseIconCard');
+      if (playIconCard && pauseIconCard) {
+        playIconCard.style.display = state.playing ? "none" : "";
+        pauseIconCard.style.display = state.playing ? "" : "none";
+      }
+
+      if (!weOwnAudio) {
+        return;
+      }
+
+      // We are (or just became) the audio owner
+      applyingRemote = true;
+      try {
+        const audioEl = document.querySelector("audio");
+        if (state.volume !== undefined && audioEl) audioEl.volume = state.volume;
+
+        if (justGotOwnership && state.trackId) {
+          // Transfer received — load and play the track
+          console.log('[CRT Connect] Audio transfer received, loading track:', state.trackId, 'should play:', state.playing);
+          pendingTransferTrackId = state.trackId;
+          const seekPos = state.position || 0;
+          const shouldPlay = state.playing === true;
+
+          if (window.__crtPlayTrack) {
+            const track = {
+              id:     state.trackId,
+              name:   state.title  || '',
+              artist: state.artist || '',
+              pic:    state.picUrl || null,
+              album:  '',
+            };
+            // playTrack resolves the stream and plays — then we seek
+            console.log('[CRT Connect] Calling __crtPlayTrack with track:', track);
+            window.__crtPlayTrack(track, { freshPick: false }).then(() => {
+              console.log('[CRT Connect] Track loaded, seeking to:', seekPos, 'should play:', shouldPlay);
+              // Wait for audio to have duration before seeking
+              function seekWhenReady() {
+                if (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+                  audioEl.currentTime = seekPos;
+                  console.log('[CRT Connect] Seek complete, play state:', shouldPlay);
+                  if (shouldPlay) {
+                    audioEl.play().catch(() => console.warn('[CRT Connect] Autoplay blocked'));
+                  } else {
+                    audioEl.pause();
+                  }
+                } else {
+                  audioEl.addEventListener('loadedmetadata', () => {
+                    audioEl.currentTime = seekPos;
+                    console.log('[CRT Connect] Seek complete (loadedmetadata), play state:', shouldPlay);
+                    if (shouldPlay) {
+                      audioEl.play().catch(() => console.warn('[CRT Connect] Autoplay blocked'));
+                    } else {
+                      audioEl.pause();
+                    }
+                  }, { once: true });
+                }
+              }
+              seekWhenReady();
+            }).catch(err => {
+              console.warn('[CRT Connect] Transfer playTrack failed:', err);
+              // Even if playTrack fails, still try to update UI
+              console.log('[CRT Connect] PlayTrack failed, updating UI anyway');
+            });
+          } else {
+            console.warn('[CRT Connect] __crtPlayTrack not available');
+          }
+        } else if (!justGotOwnership) {
+          // Already owner — keep in sync with remote commands
+          if (audioEl) {
+            if (state.playing && audioEl.paused)  audioEl.play().catch(() => {});
+            if (!state.playing && !audioEl.paused) audioEl.pause();
+            if (state.position !== undefined && Math.abs(audioEl.currentTime - state.position) > 5) {
+              audioEl.currentTime = state.position;
+            }
+          }
+        }
+      } finally {
+        setTimeout(() => { applyingRemote = false; }, 1500);
+      }
+    }
+
+    // ── Commands: non-owner sends, owner executes ──────────────────────────────
+    async function sendCommand(type, value = null, targetDevice = null) {
+      if (!currentUser) return;
+      console.log('[CRT Connect] Attempting to send command:', type, value, 'target:', targetDevice, 'current owner:', lastAudioOwner, 'my device:', deviceId);
+      // Non-owners send commands; owners broadcast state directly
+      if (lastAudioOwner === deviceId) {
+        console.log('[CRT Connect] Not sending command - we are the owner');
+        return;
+      }
+      const cmdRef = push(ref(db, `users/${currentUser}/commands`));
+      await set(cmdRef, { type, value, from: deviceId, targetDevice, at: Date.now() });
+      console.log('[CRT Connect] Command sent successfully');
+    }
+
+    async function handleCommand(cmdId, cmd) {
+      if (!cmd || cmd.from === deviceId) {
+        // Still remove stale own commands
+        if (cmd?.from === deviceId) remove(ref(db, `users/${currentUser}/commands/${cmdId}`)).catch(() => {});
+        return;
+      }
+      console.log('[CRT Connect] Received command:', cmd.type, 'from:', cmd.from, 'current owner:', lastAudioOwner, 'my device:', deviceId);
+      // If no owner exists, claim ownership and execute command
+      if (lastAudioOwner === null) {
+        console.log('[CRT Connect] No owner exists, claiming ownership');
+        lastAudioOwner = deviceId;
+      }
+      // PLAY command from another device: only transfer ownership when a specific targetDevice is set.
+      // A plain PLAY (no targetDevice) is just a remote play/pause toggle — execute it locally.
+      if (cmd.type === 'PLAY' && lastAudioOwner === deviceId && cmd.from !== deviceId && cmd.targetDevice) {
+        console.log('[CRT Connect] PLAY command from another device, transferring ownership to:', cmd.from);
+        // Transfer ownership to the requesting device (or specified target)
+        const targetDevice = cmd.targetDevice || cmd.from;
+        const audioEl = document.querySelector("audio");
+        const livePosition = audioEl && Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0;
+        const livePlaying = audioEl ? !audioEl.paused : false;
+        const liveVolume = audioEl ? audioEl.volume : 1;
+        
+        // Get current state from Firebase
+        const snap = await get(ref(db, `users/${currentUser}/state`));
+        const existing = snap.exists() ? snap.val() : {};
+        
+        const state = {
+          trackId:    existing.trackId || null,
+          title:      existing.title   || null,
+          artist:     existing.artist  || null,
+          picUrl:     existing.picUrl  || null,
+          position:   livePosition,
+          playing:    true, // Always play when transferring via PLAY command
+          volume:     liveVolume,
+          audioOwner: targetDevice,
+          updatedBy:  deviceId,
+          updatedAt:  Date.now()
+        };
+        
+        // Pause ourselves
+        if (audioEl) audioEl.pause();
+        
+        // Write new state
+        await set(ref(db, `users/${currentUser}/state`), state);
+        lastAudioOwner = targetDevice;
+        
+        // Remove command
+        remove(ref(db, `users/${currentUser}/commands/${cmdId}`)).catch(() => {});
+        return;
+      }
+      
+      // Only the current audio owner should execute other commands
+      if (lastAudioOwner !== deviceId) {
+        console.log('[CRT Connect] Not the owner, ignoring command');
+        return; // not our job
+      }
+      console.log('[CRT Connect] Executing command:', cmd.type, cmd.value);
+      const audioEl = document.querySelector("audio");
+      switch (cmd.type) {
+        case 'PLAY':
+          console.log('[CRT Connect] Executing PLAY command');
+          if (audioEl?.paused) audioEl.play().catch(() => {});
+          break;
+        case 'PAUSE':
+          console.log('[CRT Connect] Executing PAUSE command');
+          if (audioEl && !audioEl.paused) audioEl.pause();
+          break;
+        case 'SEEK':
+          console.log('[CRT Connect] Executing SEEK command to:', cmd.value);
+          if (audioEl && Number.isFinite(cmd.value)) audioEl.currentTime = cmd.value;
+          break;
+        case 'SEEK_PERCENT':
+          console.log('[CRT Connect] Executing SEEK_PERCENT command to:', cmd.value);
+          if (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+            audioEl.currentTime = cmd.value * audioEl.duration;
+          }
+          break;
+        case 'VOLUME':
+          console.log('[CRT Connect] Executing VOLUME command to:', cmd.value);
+          if (audioEl && Number.isFinite(cmd.value)) {
+            audioEl.volume = cmd.value;
+            const vs = document.getElementById('volumeSlider');
+            if (vs) vs.value = Math.round(cmd.value * 100);
+          }
+          break;
+        case 'MUTE':
+          console.log('[CRT Connect] Executing MUTE command');
+          if (audioEl) {
+            // Toggle between 0 and previous volume
+            if (audioEl.volume === 0) {
+              audioEl.volume = window.__crtLastVolume || 1;
+            } else {
+              window.__crtLastVolume = audioEl.volume;
+              audioEl.volume = 0;
+            }
+            // Update UI
+            const vs = document.getElementById('volumeSlider');
+            if (vs) vs.value = Math.round(audioEl.volume * 100);
+          }
+          break;
+        case 'LOAD':
+          console.log('[CRT Connect] Executing LOAD command, track:', cmd.value);
+          if (cmd.value && window.__crtPlayTrack) {
+            const { freshPick: fp, ...trackData } = cmd.value;
+            window.__crtPlayTrack(trackData, { freshPick: fp !== false });
+          }
+          break;
+        case 'NEXT':
+          console.log('[CRT Connect] Executing NEXT command');
+          const nextBtn = document.getElementById('nextBtn');
+          if (nextBtn) {
+            nextBtn.click();
+          } else {
+            console.warn('[CRT Connect] nextBtn not found');
+          }
+          break;
+        case 'PREV':
+          console.log('[CRT Connect] Executing PREV command');
+          const prevBtn = document.getElementById('prevBtn');
+          if (prevBtn) {
+            prevBtn.click();
+          } else {
+            console.warn('[CRT Connect] prevBtn not found');
+          }
+          break;
+      }
+      // Broadcast updated state after executing command
+      setTimeout(broadcastState, 200);
+      // Remove command
+      remove(ref(db, `users/${currentUser}/commands/${cmdId}`)).catch(() => {});
+    }
+
+    // ── Firebase listeners ────────────────────────────────────────────────────
+    function startListeners() {
+      if (!currentUser) return;
+
+      const stateRef = ref(db, `users/${currentUser}/state`);
+      stateListener = onValue(stateRef, snap => {
+        if (snap.exists()) applyRemoteState(snap.val());
+      });
+
+      const cmdRef = ref(db, `users/${currentUser}/commands`);
+      cmdListener = onValue(cmdRef, snap => {
+        if (!snap.exists()) return;
+        snap.forEach(child => handleCommand(child.key, child.val()));
+      });
+
+      const devRef = ref(db, `users/${currentUser}/devices`);
+      devicesListener = onValue(devRef, snap => {
+        const devicesObj = snap.val() || {};
+        renderDevices(devicesObj);
+
+        // Auto-claim ownership if the current owner just went offline
+        if (!lastAudioOwner || lastAudioOwner === deviceId) return;
+        const ownerDev = devicesObj[lastAudioOwner];
+        const ownerOnline = ownerDev?.isOnline && (Date.now() - ownerDev.lastSeen < 90_000);
+        if (!ownerOnline) {
+          console.log('[CRT Connect] Owner went offline, auto-claiming ownership');
+          get(ref(db, `users/${currentUser}/state`)).then(async stateSnap => {
+            const existing = stateSnap.exists() ? stateSnap.val() : {};
+            lastAudioOwner = deviceId;
+            if (window.__crtConnect) window.__crtConnect.setAudioOwner(deviceId);
+
+            // Write claim to Firebase (use a sentinel updatedBy so applyRemoteState doesn't skip it)
+            await set(ref(db, `users/${currentUser}/state`), {
+              ...existing,
+              audioOwner: deviceId,
+              updatedBy:  '__auto_claim__',
+              updatedAt:  Date.now(),
+              playing:    false,
+            });
+
+            // Load the track ourselves since applyRemoteState would skip our own write
+            if (existing.trackId && window.__crtPlayTrack) {
+              const track = {
+                id:     existing.trackId,
+                name:   existing.title  || '',
+                artist: existing.artist || '',
+                pic:    existing.picUrl || null,
+                album:  '',
+              };
+              console.log('[CRT Connect] Auto-claim: loading track', track.id);
+              window.__crtPlayTrack(track, { freshPick: false }).then(() => {
+                const audioEl = document.querySelector('audio');
+                if (audioEl) {
+                  const seekPos = existing.position || 0;
+                  function seekWhenReady() {
+                    if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+                      audioEl.currentTime = seekPos;
+                      audioEl.pause(); // don't auto-play, let user decide
+                    } else {
+                      audioEl.addEventListener('loadedmetadata', () => {
+                        audioEl.currentTime = seekPos;
+                        audioEl.pause();
+                      }, { once: true });
+                    }
+                  }
+                  seekWhenReady();
+                }
+              }).catch(e => console.warn('[CRT Connect] Auto-claim track load failed:', e));
+            }
+          }).catch(e => console.warn('[CRT Connect] Auto-claim failed:', e));
+        }
+      });
+    }
+
+    function stopListeners() {
+      if (currentUser) {
+        if (stateListener)   { off(ref(db, `users/${currentUser}/state`));    stateListener   = null; }
+        if (cmdListener)     { off(ref(db, `users/${currentUser}/commands`));  cmdListener     = null; }
+        if (devicesListener) { off(ref(db, `users/${currentUser}/devices`));   devicesListener = null; }
+      }
+    }
+
+    // ── Devices list UI ───────────────────────────────────────────────────────
+    function renderDevices(devicesObj) {
+      deviceList.innerHTML = "";
+      const all = Object.entries(devicesObj);
+      if (all.length <= 1 && !devicesObj[deviceId]) {
+        noDevicesMsg.style.display = "";
+        return;
+      }
+      noDevicesMsg.style.display = "none";
+
+      // Use lastAudioOwner which is kept in sync by the state listener
+      // Don't default to this device - if no owner, no device should be marked as owner
+      const actualAudioOwner = lastAudioOwner;
+
+      // Sort: this device first, then others
+      const sorted = [
+        ...all.filter(([id]) => id === deviceId),
+        ...all.filter(([id]) => id !== deviceId),
+      ];
+
+      sorted.forEach(([id, dev]) => {
+        const isOnline   = dev.isOnline && (Date.now() - dev.lastSeen < 90_000);
+        const isThisDevice = id === deviceId;
+        const isOwner    = actualAudioOwner === id;
+        const label      = isThisDevice ? `${dev.name || "This device"} (you)` : (dev.name || "Unknown");
+        const showPlay   = isOnline && !isOwner; // "Play here" on any online non-owner
+
+        const row = document.createElement("div");
+        row.style.cssText = `display:flex;align-items:center;gap:8px;padding:6px 8px;background:${isOwner?"rgba(76,175,80,.1)":"rgba(255,255,255,.04)"};border-radius:6px;border:1px solid ${isOwner?"rgba(76,175,80,.25)":"transparent"};`;
+        row.innerHTML = `
+          <span style="width:6px;height:6px;border-radius:50%;background:${isOnline?"#4caf50":"#555"};flex-shrink:0;"></span>
+          <span style="flex:1;font-size:12px;font-family:ui-monospace,monospace;color:${isOnline?"var(--text)":"var(--muted)"};">${label}</span>
+          ${isOwner ? `<span style="font-size:10px;color:#4caf50;font-family:ui-monospace,monospace;">▶ playing</span>` : ""}
+          ${showPlay ? `<button class="secondary" data-device-id="${id}" style="font-size:10px;padding:2px 8px;">Play here</button>` : ""}
+        `;
+        if (showPlay) {
+          row.querySelector("button").addEventListener("click", () => transferAudioTo(id));
+        }
+        deviceList.appendChild(row);
+      });
+
+      // Show empty message only if no other devices exist at all
+      const hasOthers = all.some(([id]) => id !== deviceId);
+      noDevicesMsg.style.display = hasOthers ? "none" : "";
+    }
+
+    // Expose for gesture control
+    window.__crtTransferAudioTo = (id) => transferAudioTo(id);
+    window.__crtOnlineDevices = () => {
+      const list = document.querySelectorAll('#deviceList [data-device-id]');
+      const result = [];
+      list.forEach(btn => {
+        result.push({ id: btn.dataset.deviceId, online: true });
+      });
+      return result;
+    };
+
+    async function transferAudioTo(targetDeviceId) {
+      if (!currentUser) return;
+      console.log('[CRT Connect] Transfer audio to:', targetDeviceId, 'from device:', deviceId, 'current owner:', lastAudioOwner);
+
+      // If we are NOT the current owner, send a PLAY command to the current owner
+      // to trigger the transfer from their side, specifying the target device
+      if (lastAudioOwner && lastAudioOwner !== deviceId) {
+        console.log('[CRT Connect] Not the owner, sending PLAY command to trigger transfer to:', targetDeviceId);
+        sendCommand("PLAY", null, targetDeviceId);
+        return;
+     }
+
+      // Always read current playback state from Firebase so any device
+      // can initiate a transfer, not just the one currently owning audio.
+      const snap = await get(ref(db, `users/${currentUser}/state`));
+      const existing = snap.exists() ? snap.val() : {};
+      console.log('[CRT Connect] Current Firebase state:', existing);
+
+      // If WE are the current audio owner, grab live position from audioEl
+      const audioEl = document.querySelector("audio");
+      const weAreOwner = lastAudioOwner === deviceId;
+      const livePosition = weAreOwner && audioEl && Number.isFinite(audioEl.currentTime)
+        ? audioEl.currentTime : (existing.position || 0);
+      const liveVolume  = weAreOwner && audioEl ? audioEl.volume : (existing.volume ?? 1);
+      const livePlaying = weAreOwner && audioEl ? !audioEl.paused : (existing.playing ?? false);
+
+      const state = {
+        trackId:    existing.trackId || null,
+        title:      existing.title   || null,
+        artist:     existing.artist  || null,
+        picUrl:     existing.picUrl  || null,
+        position:   livePosition,
+        playing:    livePlaying,
+        volume:     liveVolume,
+        audioOwner: targetDeviceId,
+        updatedBy:  deviceId,
+        updatedAt:  Date.now()
+      };
+      console.log('[CRT Connect] Writing transfer state:', state);
+
+      // Pause ourselves if we currently own audio
+      if (weAreOwner && audioEl) audioEl.pause();
+
+      // Write new state — target device listener picks this up and loads track
+      await set(ref(db, `users/${currentUser}/state`), state);
+      console.log('[CRT Connect] Transfer state written, updating local owner to:', targetDeviceId);
+      lastAudioOwner = targetDeviceId;
+    }
+
+    // ── Hook into existing CRT controls ──────────────────────────────────────
+    setTimeout(() => {
+      const isOwner = () => lastAudioOwner === deviceId;
+      const claimOwnership = () => {
+        // Only claim ownership if no current owner
+        if (lastAudioOwner === null) {
+          lastAudioOwner = deviceId;
+          return true;
+        }
+        return false;
+      };
+
+      // Owner: broadcast state. Non-owner: send command.
+      const audioEl = document.querySelector("audio");
+      audioEl?.addEventListener("play", () => {
+        if (applyingRemote) return;
+        if (!currentUser) return; // not logged into Connect — play freely
+        console.log('[CRT Connect] Audio play event, current owner:', lastAudioOwner, 'my device:', deviceId);
+        // If we are the owner, broadcast state. If not, send command and prevent local playback.
+        if (isOwner()) {
+          broadcastState();
+        } else {
+          console.log('[CRT Connect] Not the owner, sending PLAY command and pausing local audio');
+          sendCommand("PLAY");
+          // Pause local audio since we're not the owner
+          if (audioEl && !audioEl.paused) audioEl.pause();
+        }
+      });
+      audioEl?.addEventListener("pause", () => {
+        if (applyingRemote) return;
+        if (!currentUser) return; // not logged into Connect — pause freely
+        console.log('[CRT Connect] Audio pause event, current owner:', lastAudioOwner, 'my device:', deviceId, 'autoPaused:', autoPaused);
+        // Don't send command if this was an automatic pause from ownership loss
+        if (autoPaused) {
+          autoPaused = false;
+          return;
+        }
+        if (isOwner()) {
+          broadcastState();
+        } else {
+          console.log('[CRT Connect] Not the owner, sending PAUSE command');
+          sendCommand("PAUSE");
+        }
+      });
+
+      // Don't add duplicate listeners - integrate with existing ones
+      // The main app already handles seekBar and volumeSlider changes
+      // We'll hook into those instead
+
+      // Periodic position broadcast for owner only
+      setInterval(() => { if (isOwner()) broadcastState(); }, 5000);
+
+      // Periodic pill seek update for non-owners (live sync)
+      setInterval(() => {
+        if (!isOwner() && currentUser) {
+          const stateSnap = get(ref(db, `users/${currentUser}/state`));
+          stateSnap.then(snap => {
+            if (snap.exists()) {
+              const state = snap.val();
+              const pillSeekFill = document.getElementById('pillSeekFill');
+              const pillSeekScrub = document.getElementById('pillSeekScrub');
+              if (pillSeekFill && state.position !== undefined && Number.isFinite(state.duration) && state.duration > 0) {
+                const pct = (state.position / state.duration) * 100;
+                pillSeekFill.style.width = pct + "%";
+                if (pillSeekScrub) pillSeekScrub.value = pct;
+              }
+              // Also update seek time display
+              const seekTime = document.getElementById('seekTime');
+              const seekDuration = document.getElementById('seekDuration');
+              if (state.position !== undefined && seekTime) {
+                // Local fmtTime function
+                const m = Math.floor(state.position/60), s = Math.floor(state.position%60);
+                seekTime.textContent = `${m}:${s.toString().padStart(2,"0")}`;
+              }
+              if (state.duration !== undefined && Number.isFinite(state.duration) && seekDuration) {
+                const m = Math.floor(state.duration/60), s = Math.floor(state.duration%60);
+                seekDuration.textContent = `${m}:${s.toString().padStart(2,"0")}`;
+              }
+            }
+          });
+        }
+      }, 1000);
+    }, 1500);
+
+    // ── Expose functions for main app integration ─────────────────────────────
+    window.__crtConnect = {
+      broadcastState,
+      sendCommand,
+      getAudioOwner: () => lastAudioOwner,
+      setAudioOwner: (owner) => { lastAudioOwner = owner; },
+      getDeviceId:   () => deviceId,
+      getDb:         () => db,
+      isLoggedIn:    () => !!currentUser,
+    };
+
+    // ── UI event listeners ────────────────────────────────────────────────────
+    signInBtn.addEventListener("click", () => signIn(userInput.value.trim(), passInput.value));
+    registerBtn.addEventListener("click", () => register(userInput.value.trim(), passInput.value));
+    logoutBtn.addEventListener("click", signOut);
+
+    userInput.addEventListener("keydown", e => { if(e.key==="Enter") passInput.focus(); });
+    passInput.addEventListener("keydown", e => { if(e.key==="Enter") signInBtn.click(); });
+
+    saveNameBtn.addEventListener("click", async () => {
+      const name = deviceNameInput.value.trim();
+      if (!name || !currentUser) return;
+      localStorage.setItem("crt_connect_device_name", name);
+      await update(ref(db, `users/${currentUser}/devices/${deviceId}`), { name });
+      saveNameBtn.textContent = "Saved!";
+      setTimeout(() => saveNameBtn.textContent = "Save", 1500);
+    });
+
+    // ── Auto-restore session from localStorage ────────────────────────────────
+    const savedUser = localStorage.getItem("crt_connect_user");
+    if (savedUser) {
+      // Verify account still exists
+      get(ref(db, `users/${savedUser}`)).then(snap => {
+        if (snap.exists()) startSession(savedUser);
+        else { localStorage.removeItem("crt_connect_user"); showLogin(); }
+      }).catch(() => showLogin());
+    } else {
+      showLogin();
+    }
+
   </script>
 
   <!-- Tauri desktop app: F11 fullscreen toggle. No-op in browser/GitHub Pages context. -->
@@ -5897,5 +7119,400 @@
       });
     }
   </script>
+
+  <script>
+  // ── CRT Gesture Control ─────────────────────────────────────────────────────
+  // Uses front-facing camera + MediaPipe Hands to detect hand gestures
+  // Gestures: fist=pause, open-palm=play, clockwise=vol+, counter=vol-,
+  //           swipe-left=prev, swipe-right=next,
+  //           pull=take ownership, push=transfer ownership to next device
+  (function() {
+    const CRT_GESTURE = {
+      video: null,
+      canvas: null,
+      ctx: null,
+      hands: null,
+      camera: null,
+      active: false,
+      cooldown: false,
+      COOLDOWN_MS: 900,
+
+      // Gesture state tracking
+      lastPositions: [],   // ring buffer of {x,y,time} for velocity
+      pullPhase: false,    // true while tracking a pull gesture
+      pullStartX: null,
+
+      log(msg) { console.log('[CRT Gesture]', msg); },
+
+      // ── Finger state helpers ──────────────────────────────────────────────
+      getFingersExtended(landmarks) {
+        const tips   = [4,  8,  12, 16, 20];
+        const middle = [3,  7,  11, 15, 19];
+        const extended = [];
+        const thumbExtended = Math.abs(landmarks[4].x - landmarks[2].x) > 0.05;
+        extended.push(thumbExtended);
+        for (let i = 1; i < 5; i++) {
+          extended.push(landmarks[tips[i]].y < landmarks[middle[i]].y);
+        }
+        return extended;
+      },
+
+      isFist(landmarks) {
+        const ext = this.getFingersExtended(landmarks);
+        return !ext[1] && !ext[2] && !ext[3] && !ext[4];
+      },
+
+      isOpenPalm(landmarks) {
+        const ext = this.getFingersExtended(landmarks);
+        return ext[1] && ext[2] && ext[3] && ext[4];
+      },
+
+      // ── Play: index finger pointing straight UP, then z-push toward screen ──
+      // Index tip should be significantly above wrist in y, and roughly aligned x
+      // Then we detect a quick forward z movement (tip.z decreasing = toward camera)
+      isIndexPointingUp(landmarks) {
+        const wrist = landmarks[0];
+        const tip   = landmarks[8];  // index tip
+        const mcp   = landmarks[5];  // index base
+        const ext   = this.getFingersExtended(landmarks);
+        // Only index extended, others curled
+        if (!ext[1] || ext[2] || ext[3] || ext[4]) return false;
+        // Tip is well above wrist (y decreases upward in MediaPipe)
+        if (tip.y > wrist.y - 0.15) return false;
+        // Tip is roughly vertically aligned with base (not angled sideways)
+        if (Math.abs(tip.x - mcp.x) > 0.08) return false;
+        return true;
+      },
+
+      _playZHistory: [],
+      PLAY_Z_FRAMES: 6,
+      PLAY_Z_THRESHOLD: 0.06, // z decrease = moving toward camera
+
+      trackPlayTap(landmarks) {
+        if (!this.isIndexPointingUp(landmarks)) {
+          this._playZHistory = [];
+          return false;
+        }
+        const tip = landmarks[8];
+        this._playZHistory.push({ z: tip.z, t: Date.now() });
+        if (this._playZHistory.length > this.PLAY_Z_FRAMES) this._playZHistory.shift();
+        if (this._playZHistory.length < this.PLAY_Z_FRAMES) return false;
+        const dz = this._playZHistory[this._playZHistory.length - 1].z - this._playZHistory[0].z;
+        const dt = this._playZHistory[this._playZHistory.length - 1].t - this._playZHistory[0].t;
+        if (dt > 500 || dz > -this.PLAY_Z_THRESHOLD) return false;
+        this._playZHistory = [];
+        return true;
+      },
+
+      // ── Pause: V / peace sign — index + middle extended, others curled ────────
+      isPauseSign(multiLandmarks) {
+        const lm  = multiLandmarks[0];
+        const ext = this.getFingersExtended(lm);
+        // Index and middle extended, ring and pinky curled
+        return ext[1] && ext[2] && !ext[3] && !ext[4];
+      },
+
+      // ── Play: rock/punk sign 🤟 — index + pinky extended, middle + ring curled ─
+      isPlaySign(landmarks) {
+        const ext = this.getFingersExtended(landmarks);
+        // Index and pinky extended, middle and ring curled
+        return ext[1] && !ext[2] && !ext[3] && ext[4];
+      },
+
+      // ── Volume: index finger pointing at camera, then rotate ───────────────
+      // Fist-like shape with index extended toward camera (z-axis)
+      // Other fingers don't need to be fully curled — just index tip must be
+      // significantly closer to camera than wrist (lower z value)
+      isIndexPointingAtCamera(landmarks) {
+        const tip   = landmarks[8];  // index tip
+        const pip   = landmarks[6];  // index middle joint
+        const wrist = landmarks[0];
+        const mid12 = landmarks[12]; // middle finger tip
+
+        // Index tip must be notably closer to camera than wrist
+        if (tip.z > wrist.z - 0.03) return false;
+
+        // Index tip should be closer to camera than middle finger tip
+        // (rules out open palm facing camera)
+        if (tip.z > mid12.z) return false;
+
+        // Tip should be roughly in front of wrist — not pointing wildly up/down
+        // Relaxed threshold so rotation doesn't break detection
+        if (Math.abs(tip.y - wrist.y) > 0.20) return false;
+
+        return true;
+      },
+
+      lastRotAngle: null,
+      rotAccum: 0,
+      ROT_THRESHOLD: Math.PI * 1.1,
+
+      trackRotation(landmarks) {
+        if (!this.isIndexPointingAtCamera(landmarks)) {
+          this.resetRotation();
+          return null;
+        }
+        const wrist = landmarks[0];
+        const tip   = landmarks[8];
+        // Rotate around the z-axis using x/y of tip relative to wrist
+        const angle = Math.atan2(tip.y - wrist.y, tip.x - wrist.x);
+        if (this.lastRotAngle !== null) {
+          let delta = angle - this.lastRotAngle;
+          if (delta > Math.PI)  delta -= 2 * Math.PI;
+          if (delta < -Math.PI) delta += 2 * Math.PI;
+          this.rotAccum += delta;
+          if (this.rotAccum > this.ROT_THRESHOLD) {
+            this.rotAccum = 0; this.lastRotAngle = angle; return 'cw';
+          }
+          if (this.rotAccum < -this.ROT_THRESHOLD) {
+            this.rotAccum = 0; this.lastRotAngle = angle; return 'ccw';
+          }
+        }
+        this.lastRotAngle = angle;
+        return null;
+      },
+
+      resetRotation() {
+        this.lastRotAngle = null;
+        this.rotAccum = 0;
+      },
+
+      // ── Swipe: open hand slap motion — fast lateral movement ─────────────────
+      swipeHistory: [],
+      SWIPE_FRAMES: 7,
+      SWIPE_THRESHOLD: 0.20,
+
+      trackSwipe(landmarks) {
+        const wrist = landmarks[0];
+        this.swipeHistory.push({ x: wrist.x, t: Date.now() });
+        if (this.swipeHistory.length > this.SWIPE_FRAMES) this.swipeHistory.shift();
+        if (this.swipeHistory.length < this.SWIPE_FRAMES) return null;
+        const dx = this.swipeHistory[this.swipeHistory.length - 1].x - this.swipeHistory[0].x;
+        const dt = this.swipeHistory[this.swipeHistory.length - 1].t - this.swipeHistory[0].t;
+        // Must be fast (slap-like) and clearly horizontal
+        if (dt > 450) return null;
+        if (dx > this.SWIPE_THRESHOLD)  { this.swipeHistory = []; return 'right'; }
+        if (dx < -this.SWIPE_THRESHOLD) { this.swipeHistory = []; return 'left';  }
+        return null;
+      },
+
+      // ── Trigger action ─────────────────────────────────────────────────────
+      trigger(gesture) {
+        if (this.cooldown) return;
+        this.cooldown = true;
+        setTimeout(() => { this.cooldown = false; }, this.COOLDOWN_MS);
+
+        this.log('Gesture: ' + gesture);
+        this.showFeedback(gesture);
+
+        const audioEl = document.querySelector('audio');
+
+        switch (gesture) {
+          case 'pause':
+            if (audioEl && !audioEl.paused) audioEl.pause();
+            else document.getElementById('playBtn')?.click();
+            break;
+          case 'play':
+            if (audioEl && audioEl.paused) audioEl.play();
+            else document.getElementById('playBtn')?.click();
+            break;
+          case 'vol_up': {
+            const vol = document.getElementById('volumeSlider') || document.getElementById('volumeInput');
+            if (vol) {
+              vol.value = Math.min(1, parseFloat(vol.value) + 0.1);
+              vol.dispatchEvent(new Event('input', { bubbles: true }));
+            } else if (audioEl) {
+              audioEl.volume = Math.min(1, audioEl.volume + 0.1);
+            }
+            break;
+          }
+          case 'vol_down': {
+            const vol = document.getElementById('volumeSlider') || document.getElementById('volumeInput');
+            if (vol) {
+              vol.value = Math.max(0, parseFloat(vol.value) - 0.1);
+              vol.dispatchEvent(new Event('input', { bubbles: true }));
+            } else if (audioEl) {
+              audioEl.volume = Math.max(0, audioEl.volume - 0.1);
+            }
+            break;
+          }
+          case 'swipe_left':
+            document.getElementById('prevBtn')?.click();
+            break;
+          case 'swipe_right':
+            document.getElementById('nextBtn')?.click();
+            break;
+
+        }
+      },
+
+      // ── Feedback overlay ───────────────────────────────────────────────────
+      showFeedback(gesture) {
+        const labels = {
+          play:        '🤟 Play',
+          pause:       '✌️ Pause',
+          vol_up:      '🔊 Volume +',
+          vol_down:    '🔉 Volume −',
+          swipe_left:  '⏮ Previous',
+          swipe_right: '⏭ Next',
+
+        };
+        let fb = document.getElementById('crt-gesture-feedback');
+        if (!fb) {
+          fb = document.createElement('div');
+          fb.id = 'crt-gesture-feedback';
+          fb.style.cssText = `
+            position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.75); color: #fff;
+            font-family: ui-monospace, monospace; font-size: 13px;
+            padding: 6px 16px; border-radius: 20px;
+            pointer-events: none; z-index: 99999;
+            transition: opacity 0.3s;
+          `;
+          document.body.appendChild(fb);
+        }
+        fb.textContent = labels[gesture] || gesture;
+        fb.style.opacity = '1';
+        clearTimeout(fb._t);
+        fb._t = setTimeout(() => { fb.style.opacity = '0'; }, 1400);
+      },
+
+      // ── MediaPipe onResults ────────────────────────────────────────────────
+      // Track previous hand state for pull/push transitions
+      _pauseHeld: false,
+      _playHeld:  false,
+
+      onResults(results) {
+        if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+          this.resetRotation();
+          this.swipeHistory  = [];
+          this._playZHistory = [];
+          this._fistHeld  = false;
+          this._palmHeld  = false;
+          this._pauseHeld = false;
+          this._playHeld  = false;
+          return;
+        }
+
+        const all       = results.multiHandLandmarks;
+        const landmarks = all[0];
+        const fist = this.isFist(landmarks);
+        const palm = this.isOpenPalm(landmarks);
+
+        // ── Pause: V / peace sign ────────────────────────────────────────────
+        if (this.isPauseSign(all)) {
+          if (!this._pauseHeld) { this._pauseHeld = true; this.trigger('pause'); }
+          this.resetRotation();
+          this.swipeHistory = [];
+          return;
+        }
+        this._pauseHeld = false;
+
+        // ── Play: rock / punk sign 🤟 ────────────────────────────────────────
+        if (this.isPlaySign(landmarks)) {
+          if (!this._playHeld) { this._playHeld = true; this.trigger('play'); }
+          this.resetRotation();
+          this.swipeHistory = [];
+          return;
+        }
+        this._playHeld = false;
+
+        // ── Volume: index pointing at camera, rotate ─────────────────────────
+        if (this.isIndexPointingAtCamera(landmarks)) {
+          const rot = this.trackRotation(landmarks);
+          if (rot === 'cw')  { this.trigger('vol_up');   return; }
+          if (rot === 'ccw') { this.trigger('vol_down');  return; }
+          this.swipeHistory = [];
+          return;
+        }
+        this.resetRotation();
+
+        // ── Swipe: open hand fast lateral slap ───────────────────────────────
+        if (palm) {
+          const swipe = this.trackSwipe(landmarks);
+          if (swipe === 'left')  { this.trigger('swipe_left');  return; }
+          if (swipe === 'right') { this.trigger('swipe_right'); return; }
+        } else {
+          this.swipeHistory = [];
+        }
+      },
+
+      // ── Init ──────────────────────────────────────────────────────────────
+      async init() {
+        this.log('Initializing...');
+
+        // Load MediaPipe Hands from CDN
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js';
+          s.crossOrigin = 'anonymous';
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.appendChild(s);
+        });
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js';
+          s.crossOrigin = 'anonymous';
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.appendChild(s);
+        });
+
+        this.video = document.createElement('video');
+        this.video.style.cssText = 'position:fixed;bottom:16px;right:16px;width:120px;height:90px;border-radius:8px;opacity:0.55;z-index:9999;object-fit:cover;transform:scaleX(-1);display:none;';
+        this.video.setAttribute('playsinline', '');
+        document.body.appendChild(this.video);
+
+        this.hands = new Hands({
+          locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+        });
+        this.hands.setOptions({
+          maxNumHands: 1,
+          modelComplexity: 0,
+          minDetectionConfidence: 0.7,
+          minTrackingConfidence: 0.6,
+        });
+        this.hands.onResults(r => this.onResults(r));
+
+        this.camera = new Camera(this.video, {
+          onFrame: async () => {
+            if (this.active) await this.hands.send({ image: this.video });
+          },
+          width: 320,
+          height: 240,
+          facingMode: 'user',
+        });
+
+        this.log('Ready');
+      },
+
+      async start() {
+        if (this.active) return;
+        if (!this.hands) await this.init();
+        this.active = true;
+        this.video.style.display = 'block';
+        await this.camera.start();
+        this.log('Started');
+        this.showFeedback('👁 Gesture Control On');
+      },
+
+      stop() {
+        if (!this.active) return;
+        this.active = false;
+        this.video.style.display = 'none';
+        this.camera?.stop();
+        this.log('Stopped');
+      },
+
+      toggle() {
+        this.active ? this.stop() : this.start();
+      },
+    };
+
+    window.__crtGesture = CRT_GESTURE;
+  })();
+  </script>
+
 </body>
 </html>
